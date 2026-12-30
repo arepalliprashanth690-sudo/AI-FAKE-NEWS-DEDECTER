@@ -13,4 +13,5 @@ gunicorn==23.0.0
 python-dotenv==1.2.1
 pymongo==4.16.0
 mongomock==4.3.0
+Flask-Cors==6.0.2
 

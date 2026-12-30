@@ -33,3 +33,17 @@ def test_history_clear(logged_in_client):
     response = logged_in_client.post("/history/clear", follow_redirects=True)
     assert response.status_code == 200
     assert b"Detection history cleared" in response.data
+
+
+def test_api_cors_allows_configured_frontend(client):
+    response = client.options(
+        "/api/health",
+        headers={
+            "Origin": "https://ai-fake-news-detector-qy9br0c33-techai8.vercel.app",
+            "Access-Control-Request-Method": "GET",
+        },
+    )
+    assert response.status_code == 200
+    assert response.headers["Access-Control-Allow-Origin"] == (
+        "https://ai-fake-news-detector-qy9br0c33-techai8.vercel.app"
+    )

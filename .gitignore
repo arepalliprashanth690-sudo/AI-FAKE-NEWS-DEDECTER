@@ -7,3 +7,5 @@ database/.env
 *.log
 .env
 models/*.metrics.json
+frontend/node_modules/
+frontend/dist/

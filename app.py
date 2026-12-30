@@ -1,4 +1,5 @@
 import ipaddress
+import logging
 import os
 import socket
 from functools import wraps
@@ -7,6 +8,8 @@ from urllib.parse import urlparse
 import requests
 from bs4 import BeautifulSoup
 from flask import Flask, flash, jsonify, redirect, render_template, request, session, url_for
+from flask_cors import CORS
+from werkzeug.exceptions import HTTPException
 from bson import ObjectId
 from pymongo import ASCENDING, DESCENDING, MongoClient
 from werkzeug.security import check_password_hash, generate_password_hash
@@ -17,6 +20,15 @@ from utils.prediction import Predictor
 
 app = Flask(__name__)
 app.config.from_object(Config)
+logging.basicConfig(
+    level=os.environ.get("LOG_LEVEL", "INFO").upper(),
+    format="%(asctime)s %(levelname)s %(name)s %(message)s",
+)
+CORS(
+    app,
+    resources={r"/api/*": {"origins": app.config["ALLOWED_ORIGINS"]}},
+    supports_credentials=True,
+)
 predictor = Predictor(app.config["MODEL_PATH"])
 predictor.load()
 mongo_client = None
@@ -51,6 +63,15 @@ def login_required(view):
         if "user_id" not in session:
             flash("Please log in to continue.", "warning")
             return redirect(url_for("login"))
+        return view(*args, **kwargs)
+    return wrapped
+
+
+def api_login_required(view):
+    @wraps(view)
+    def wrapped(*args, **kwargs):
+        if "user_id" not in session:
+            return jsonify({"error": "Authentication required."}), 401
         return view(*args, **kwargs)
     return wrapped
 
@@ -288,7 +309,7 @@ def feedback():
 
 
 @app.route("/api/predict", methods=["POST"])
-@login_required
+@api_login_required
 def api_predict():
     payload = request.get_json(silent=True) or {}
     text = str(payload.get("text", "")).strip()
@@ -299,6 +320,146 @@ def api_predict():
     except RuntimeError as error:
         return jsonify({"error": str(error)}), 503
     return jsonify({"prediction": prediction, "confidence": round(confidence * 100, 2), "explanation": explanation})
+
+
+@app.route("/api/auth/register", methods=["POST"])
+def api_register():
+    payload = request.get_json(silent=True) or {}
+    name = str(payload.get("full_name", "")).strip()
+    email = str(payload.get("email", "")).strip().lower()
+    password = str(payload.get("password", ""))
+    if len(name) < 2 or len(password) < 8 or "@" not in email:
+        return jsonify({"error": "Enter a valid name, email and a password of at least 8 characters."}), 400
+    try:
+        get_db().users.insert_one({
+            "full_name": name,
+            "email": email,
+            "password_hash": generate_password_hash(password),
+            "is_admin": False,
+        })
+    except Exception as error:
+        if "duplicate" not in str(error).lower():
+            app.logger.exception("Registration failed")
+            return jsonify({"error": "Registration failed."}), 500
+        return jsonify({"error": "An account with this email already exists."}), 409
+    return jsonify({"message": "Registration successful."}), 201
+
+
+@app.route("/api/auth/login", methods=["POST"])
+def api_login():
+    payload = request.get_json(silent=True) or {}
+    email = str(payload.get("email", "")).strip().lower()
+    password = str(payload.get("password", ""))
+    user = get_db().users.find_one({"email": email})
+    if not user or not check_password_hash(user["password_hash"], password):
+        return jsonify({"error": "Invalid email or password."}), 401
+    session.clear()
+    session["user_id"] = str(user["_id"])
+    session["is_admin"] = bool(user["is_admin"])
+    session.permanent = True
+    return jsonify({
+        "user": {
+            "id": str(user["_id"]),
+            "full_name": user["full_name"],
+            "email": user["email"],
+            "is_admin": bool(user["is_admin"]),
+        }
+    })
+
+
+@app.route("/api/auth/me")
+@api_login_required
+def api_me():
+    user = get_db().users.find_one({"_id": ObjectId(session["user_id"])})
+    if not user:
+        session.clear()
+        return jsonify({"error": "Authentication required."}), 401
+    return jsonify({
+        "user": {
+            "id": str(user["_id"]),
+            "full_name": user["full_name"],
+            "email": user["email"],
+            "is_admin": bool(user["is_admin"]),
+        }
+    })
+
+
+@app.route("/api/auth/logout", methods=["POST"])
+def api_logout():
+    session.clear()
+    return jsonify({"message": "Logged out."})
+
+
+@app.route("/api/detect", methods=["POST"])
+@api_login_required
+def api_detect():
+    payload = request.get_json(silent=True) or {}
+    news_text = str(payload.get("news_text", "")).strip()
+    source_url = str(payload.get("source_url", "")).strip()
+    if source_url:
+        try:
+            news_text = fetch_url_text(source_url)
+        except (requests.RequestException, ValueError) as error:
+            return jsonify({"error": str(error)}), 400
+    if len(news_text) < 80:
+        return jsonify({"error": "Please enter at least 80 characters of article text."}), 400
+    try:
+        prediction, confidence, explanation = predictor.predict(news_text, app.config["UNCERTAIN_THRESHOLD"])
+    except RuntimeError as error:
+        return jsonify({"error": str(error)}), 503
+    result = get_db().news_detection_history.insert_one({
+        "user_id": session["user_id"],
+        "news_text": news_text,
+        "source_url": source_url or None,
+        "prediction": prediction,
+        "confidence": confidence,
+        "explanation": explanation,
+        "detected_at": __import__("datetime").datetime.utcnow(),
+    })
+    return jsonify({
+        "id": str(result.inserted_id),
+        "prediction": prediction,
+        "confidence": round(confidence * 100, 2),
+        "explanation": explanation,
+        "news_text": news_text,
+    }), 201
+
+
+@app.route("/api/history")
+@api_login_required
+def api_history():
+    query = request.args.get("q", "").strip()
+    collection = get_db().news_detection_history
+    filters = {"user_id": session["user_id"]}
+    if query:
+        filters["$or"] = [
+            {"news_text": {"$regex": query, "$options": "i"}},
+            {"prediction": {"$regex": query, "$options": "i"}},
+        ]
+    rows = list(collection.find(filters).sort("detected_at", DESCENDING))
+    for row in rows:
+        row["id"] = str(row.pop("_id"))
+        row["detected_at"] = row["detected_at"].isoformat()
+    return jsonify({"history": rows})
+
+
+@app.route("/api/health")
+def api_health():
+    try:
+        get_db().command("ping")
+        model_loaded = predictor.model is not None
+        return jsonify({
+            "status": "ok",
+            "database": "connected",
+            "model_loaded": model_loaded,
+        })
+    except Exception as error:
+        app.logger.exception("Health check failed")
+        return jsonify({
+            "status": "degraded",
+            "database": "disconnected",
+            "model_loaded": predictor.model is not None,
+        }), 503
 
 
 @app.route("/admin")
@@ -331,6 +492,16 @@ def contact():
 def request_too_large(error):
     flash("Submitted content is too large.", "danger")
     return redirect(request.referrer or url_for("index"))
+
+
+@app.errorhandler(Exception)
+def handle_unexpected_error(error):
+    if isinstance(error, HTTPException):
+        return error
+    app.logger.exception("Unhandled application error")
+    if request.path.startswith("/api/"):
+        return jsonify({"error": "An unexpected server error occurred."}), 500
+    return render_template("error.html"), 500
 
 
 if __name__ == "__main__":

@@ -92,6 +92,35 @@ paywalls or anti-bot controls may not be readable.
 
 ## Deployment
 
+### Vercel frontend
+
+The repository contains a Flask/Jinja frontend and a separate Vite/React
+frontend in `frontend/`. Vercel must use the repository root as its project
+root and build from `frontend/` using `vercel.json`. Set
+`VITE_API_BASE_URL=https://ai-fake-news-detector.onrender.com` in Vercel
+environment variables, or leave it unset only for same-origin development.
+
+The Vercel output directory is `frontend/dist`.
+
+### Render backend
+
+Render must keep the Flask/Gunicorn start command:
+
+```text
+gunicorn --bind 0.0.0.0:$PORT app:app
+```
+
+Set `ALLOWED_ORIGINS` to the exact Vercel frontend URL, including scheme and
+without a trailing slash:
+
+```text
+ALLOWED_ORIGINS=https://ai-fake-news-detector-qy9br0c33-techai8.vercel.app
+MONGODB_DATABASE=ai_fake_news_detector
+SESSION_COOKIE_SECURE=1
+SESSION_COOKIE_SAMESITE=None
+MODEL_PATH=models/fake_news_model.joblib
+```
+
 ### Render
 
 1. Push this repository to GitHub.
