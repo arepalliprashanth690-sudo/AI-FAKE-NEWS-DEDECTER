@@ -10,11 +10,14 @@ import app as application
 def app(tmp_path):
     application.app.config.update(
         TESTING=True,
-        DATABASE=str(tmp_path / "test.db"),
+        MONGODB_URI="mongodb://test",
+        MONGODB_DATABASE="test",
         SECRET_KEY="test",
         WTF_CSRF_ENABLED=False,
         MODEL_PATH=str(application.app.config["MODEL_PATH"]),
     )
+    application.mongo_client = None
+    application.mongo_db = None
     application.init_db()
     yield application.app
 

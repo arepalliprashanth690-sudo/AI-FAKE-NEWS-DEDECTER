@@ -1,6 +1,5 @@
 import ipaddress
 import os
-import sqlite3
 import socket
 from functools import wraps
 from urllib.parse import urlparse
@@ -8,6 +7,8 @@ from urllib.parse import urlparse
 import requests
 from bs4 import BeautifulSoup
 from flask import Flask, flash, jsonify, redirect, render_template, request, session, url_for
+from bson import ObjectId
+from pymongo import ASCENDING, DESCENDING, MongoClient
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from config import Config
@@ -18,21 +19,30 @@ app = Flask(__name__)
 app.config.from_object(Config)
 predictor = Predictor(app.config["MODEL_PATH"])
 predictor.load()
+mongo_client = None
+mongo_db = None
 
 
 def get_db():
-    connection = sqlite3.connect(app.config["DATABASE"])
-    connection.row_factory = sqlite3.Row
-    connection.execute("PRAGMA foreign_keys = ON")
-    return connection
+    global mongo_client, mongo_db
+    if not app.config["MONGODB_URI"]:
+        raise RuntimeError("MONGODB_URI is not configured. Copy .env.example to .env and set it.")
+    if mongo_db is None:
+        if app.config.get("TESTING"):
+            import mongomock
+            mongo_client = mongomock.MongoClient()
+        else:
+            mongo_client = MongoClient(app.config["MONGODB_URI"], serverSelectionTimeoutMS=5000)
+            mongo_client.admin.command("ping")
+        mongo_db = mongo_client[app.config["MONGODB_DATABASE"]]
+    return mongo_db
 
 
 def init_db():
-    os.makedirs(os.path.dirname(app.config["DATABASE"]) or ".", exist_ok=True)
-    connection = get_db()
-    connection.executescript(open("database/schema.sql", encoding="utf-8").read())
-    connection.commit()
-    connection.close()
+    database = get_db()
+    database.users.create_index("email", unique=True)
+    database.news_detection_history.create_index([("user_id", ASCENDING), ("detected_at", DESCENDING)])
+    database.feedback.create_index("created_at")
 
 
 def login_required(view):
@@ -58,10 +68,11 @@ def admin_required(view):
 def current_user():
     if "user_id" not in session:
         return None
-    connection = get_db()
-    user = connection.execute("SELECT * FROM users WHERE id=?", (session["user_id"],)).fetchone()
-    connection.close()
-    return user
+    try:
+        return get_db().users.find_one({"_id": ObjectId(session["user_id"])})
+    except Exception:
+        session.clear()
+        return None
 
 
 def validate_url(url):
@@ -99,8 +110,18 @@ def inject_user():
 
 @app.before_request
 def ensure_database():
-    if not os.path.exists(app.config["DATABASE"]):
+    if not app.config["MONGODB_URI"]:
+        if request.endpoint not in {"index", "about", "contact", "login", "register"}:
+            flash("Database connection is not configured.", "danger")
+            return redirect(url_for("index"))
+        return
+    try:
         init_db()
+    except Exception as error:
+        app.logger.error("MongoDB connection failed: %s", error)
+        if request.endpoint not in {"index", "about", "contact"}:
+            flash("Database temporarily unavailable. Please try again later.", "danger")
+            return redirect(url_for("index"))
 
 
 @app.route("/")
@@ -117,19 +138,20 @@ def register():
         if len(name) < 2 or len(password) < 8 or "@" not in email:
             flash("Enter a valid name, email and a password of at least 8 characters.", "danger")
         else:
-            connection = get_db()
+            database = get_db()
             try:
-                connection.execute(
-                    "INSERT INTO users(full_name,email,password_hash) VALUES(?,?,?)",
-                    (name, email, generate_password_hash(password)),
-                )
-                connection.commit()
+                database.users.insert_one({
+                    "full_name": name,
+                    "email": email,
+                    "password_hash": generate_password_hash(password),
+                    "is_admin": False,
+                })
                 flash("Registration successful. Please log in.", "success")
                 return redirect(url_for("login"))
-            except sqlite3.IntegrityError:
+            except Exception as error:
+                if "duplicate" not in str(error).lower():
+                    raise
                 flash("An account with this email already exists.", "danger")
-            finally:
-                connection.close()
     return render_template("register.html")
 
 
@@ -138,12 +160,11 @@ def login():
     if request.method == "POST":
         email = request.form.get("email", "").strip().lower()
         password = request.form.get("password", "")
-        connection = get_db()
-        user = connection.execute("SELECT * FROM users WHERE email=?", (email,)).fetchone()
-        connection.close()
+        database = get_db()
+        user = database.users.find_one({"email": email})
         if user and check_password_hash(user["password_hash"], password):
             session.clear()
-            session["user_id"] = user["id"]
+            session["user_id"] = str(user["_id"])
             session["is_admin"] = bool(user["is_admin"])
             session.permanent = True
             return redirect(url_for("dashboard"))
@@ -162,16 +183,15 @@ def logout():
 @app.route("/dashboard")
 @login_required
 def dashboard():
-    connection = get_db()
-    history = connection.execute(
-        "SELECT * FROM news_detection_history WHERE user_id=? ORDER BY detected_at DESC LIMIT 5",
-        (session["user_id"],),
-    ).fetchall()
-    counts = connection.execute(
-        "SELECT prediction, COUNT(*) count FROM news_detection_history WHERE user_id=? GROUP BY prediction",
-        (session["user_id"],),
-    ).fetchall()
-    connection.close()
+    database = get_db()
+    history = list(database.news_detection_history.find(
+        {"user_id": session["user_id"]},
+    ).sort("detected_at", DESCENDING).limit(5))
+    counts = list(database.news_detection_history.aggregate([
+        {"$match": {"user_id": session["user_id"]}},
+        {"$group": {"_id": "$prediction", "count": {"$sum": 1}}},
+    ]))
+    counts = [{"prediction": row["_id"], "count": row["count"]} for row in counts]
     return render_template("dashboard.html", history=history, counts=counts)
 
 
@@ -195,27 +215,29 @@ def detect():
         except RuntimeError as error:
             flash(str(error), "danger")
             return render_template("detect.html")
-        connection = get_db()
-        cursor = connection.execute(
-            "INSERT INTO news_detection_history(user_id,news_text,source_url,prediction,confidence,explanation) VALUES(?,?,?,?,?,?)",
-            (session["user_id"], news_text, source_url or None, prediction, confidence, explanation),
-        )
-        connection.commit()
-        detection_id = cursor.lastrowid
-        connection.close()
+        database = get_db()
+        result = database.news_detection_history.insert_one({
+            "user_id": session["user_id"],
+            "news_text": news_text,
+            "source_url": source_url or None,
+            "prediction": prediction,
+            "confidence": confidence,
+            "explanation": explanation,
+            "detected_at": __import__("datetime").datetime.utcnow(),
+        })
+        detection_id = str(result.inserted_id)
         session["last_detection_id"] = detection_id
         return redirect(url_for("result", detection_id=detection_id))
     return render_template("detect.html")
 
 
-@app.route("/result/<int:detection_id>")
+@app.route("/result/<detection_id>")
 @login_required
 def result(detection_id):
-    connection = get_db()
-    detection = connection.execute(
-        "SELECT * FROM news_detection_history WHERE id=? AND user_id=?", (detection_id, session["user_id"])
-    ).fetchone()
-    connection.close()
+    database = get_db()
+    detection = database.news_detection_history.find_one({
+        "_id": ObjectId(detection_id), "user_id": session["user_id"]
+    })
     if not detection:
         flash("Prediction not found.", "danger")
         return redirect(url_for("history"))
@@ -226,27 +248,26 @@ def result(detection_id):
 @login_required
 def history():
     query = request.args.get("q", "").strip()
-    connection = get_db()
+    database = get_db()
     if query:
-        rows = connection.execute(
-            "SELECT * FROM news_detection_history WHERE user_id=? AND (news_text LIKE ? OR prediction LIKE ?) ORDER BY detected_at DESC",
-            (session["user_id"], f"%{query}%", f"%{query}%"),
-        ).fetchall()
+        rows = list(database.news_detection_history.find({
+            "user_id": session["user_id"],
+            "$or": [
+                {"news_text": {"$regex": query, "$options": "i"}},
+                {"prediction": {"$regex": query, "$options": "i"}},
+            ],
+        }).sort("detected_at", DESCENDING))
     else:
-        rows = connection.execute(
-            "SELECT * FROM news_detection_history WHERE user_id=? ORDER BY detected_at DESC", (session["user_id"],)
-        ).fetchall()
-    connection.close()
+        rows = list(database.news_detection_history.find(
+            {"user_id": session["user_id"]},
+        ).sort("detected_at", DESCENDING))
     return render_template("history.html", history=rows, query=query)
 
 
 @app.route("/history/clear", methods=["POST"])
 @login_required
 def clear_history():
-    connection = get_db()
-    connection.execute("DELETE FROM news_detection_history WHERE user_id=?", (session["user_id"],))
-    connection.commit()
-    connection.close()
+    get_db().news_detection_history.delete_many({"user_id": session["user_id"]})
     flash("Detection history cleared.", "success")
     return redirect(url_for("history"))
 
@@ -259,13 +280,9 @@ def feedback():
     if not 1 <= rating <= 5:
         flash("Select a rating from 1 to 5.", "danger")
         return redirect(url_for("dashboard"))
-    connection = get_db()
-    connection.execute(
-        "INSERT INTO feedback(user_id,rating,comments) VALUES(?,?,?)",
-        (session["user_id"], rating, comments),
-    )
-    connection.commit()
-    connection.close()
+    get_db().feedback.insert_one({
+        "user_id": session["user_id"], "rating": rating, "comments": comments,
+    })
     flash("Thank you for your feedback.", "success")
     return redirect(url_for("dashboard"))
 
@@ -288,13 +305,13 @@ def api_predict():
 @login_required
 @admin_required
 def admin():
-    connection = get_db()
-    users = connection.execute("SELECT id,full_name,email,is_admin,created_at FROM users ORDER BY created_at DESC").fetchall()
-    detections = connection.execute(
-        "SELECT prediction,COUNT(*) count FROM news_detection_history GROUP BY prediction"
-    ).fetchall()
-    feedback_rows = connection.execute("SELECT * FROM feedback ORDER BY created_at DESC").fetchall()
-    connection.close()
+    database = get_db()
+    users = list(database.users.find({}, {"password_hash": 0}).sort("_id", DESCENDING))
+    detections = list(database.news_detection_history.aggregate([
+        {"$group": {"_id": "$prediction", "count": {"$sum": 1}}},
+    ]))
+    detections = [{"prediction": row["_id"], "count": row["count"]} for row in detections]
+    feedback_rows = list(database.feedback.find().sort("_id", DESCENDING))
     return render_template("admin.html", users=users, detections=detections, feedback=feedback_rows)
 
 

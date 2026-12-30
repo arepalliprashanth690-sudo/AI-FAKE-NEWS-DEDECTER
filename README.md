@@ -29,6 +29,16 @@ Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 .\.venv\Scripts\Activate.ps1
 ```
 
+Copy `.env.example` to `.env` and replace the development secret:
+
+```powershell
+Copy-Item .env.example .env
+```
+
+The application reads `SECRET_KEY`, `DATABASE`, `MODEL_PATH`,
+`SESSION_COOKIE_SECURE`, `UNCERTAIN_THRESHOLD`, and `FLASK_DEBUG` from
+environment variables or `.env`.
+
 3. Train the model:
 
 ```powershell
@@ -101,7 +111,10 @@ gunicorn app:app
 5. Add environment variables:
    - `SECRET_KEY`: a long random value
    - `SESSION_COOKIE_SECURE=1`
-   - `DATABASE=/tmp/app.db` only for ephemeral testing
+   - `MONGODB_URI`: the rotated MongoDB Atlas connection string
+   - `MONGODB_DATABASE=ai_fake_news_detector`
+   - `MODEL_PATH=models/fake_news_model.joblib`
+   - `SESSION_COOKIE_SECURE=1`
 
 SQLite data is ephemeral on most free hosting instances. For persistent
 production use, deploy to a host with persistent disk or migrate to a managed
