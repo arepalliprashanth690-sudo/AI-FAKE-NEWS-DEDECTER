@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}Detect News — AI Fake News Detector{% endblock %}
+{% block content %}
+<section class="page-section container">
+  <div class="page-heading"><div><span class="eyebrow">NEWS ANALYSIS</span><h1>Detect News</h1><p>Paste at least 80 characters of article text.</p></div></div>
+  <div class="panel">
+    <form method="post" id="detectForm">
+      <label class="form-label" for="news_text">News article text</label>
+      <textarea class="form-control" id="news_text" name="news_text" rows="10" minlength="80" maxlength="50000" placeholder="Paste the article body here..."></textarea>
+      <div class="counter"><span id="charCount">0</span> characters</div>
+      <div class="divider"><span>optional URL analysis</span></div>
+      <label class="form-label" for="source_url">Public HTML article URL</label>
+      <input class="form-control" id="source_url" name="source_url" type="url" placeholder="https://example.com/article">
+      <div class="form-text">URL analysis extracts public text and may be blocked or incomplete. Private/local URLs are rejected.</div>
+      <button class="btn btn-primary btn-lg mt-4" type="submit"><span class="button-label">Detect News</span><span class="spinner-border spinner-border-sm d-none"></span></button>
+    </form>
+  </div>
+  <div class="disclaimer mt-4">The model analyses language patterns. It does not establish truth, authorship or real-world facts.</div>
+</section>
+{% endblock %}
+

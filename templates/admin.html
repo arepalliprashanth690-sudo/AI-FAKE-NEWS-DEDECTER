@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}Admin — AI Fake News Detector{% endblock %}
+{% block content %}
+<section class="page-section container">
+  <div class="page-heading"><div><span class="eyebrow">ADMINISTRATION</span><h1>Admin Dashboard</h1></div></div>
+  <div class="row g-4">{% for item in detections %}<div class="col-md-4"><div class="metric-card"><span>{{ item.prediction }}</span><strong>{{ item.count }}</strong></div></div>{% endfor %}</div>
+  <div class="panel mt-4"><h2>Users</h2><div class="table-responsive"><table class="table"><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Joined</th></tr></thead><tbody>{% for item in users %}<tr><td>{{ item.full_name }}</td><td>{{ item.email }}</td><td>{{ 'Admin' if item.is_admin else 'User' }}</td><td>{{ item.created_at }}</td></tr>{% endfor %}</tbody></table></div></div>
+  <div class="panel mt-4"><h2>Feedback</h2>{% for item in feedback %}<p><strong>{{ item.rating }}/5</strong> — {{ item.comments or 'No comments' }}</p>{% else %}<p>No feedback yet.</p>{% endfor %}</div>
+</section>
+{% endblock %}

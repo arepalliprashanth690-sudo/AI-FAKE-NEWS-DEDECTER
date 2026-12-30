@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="hero">
+  <div class="container">
+    <div class="row align-items-center min-vh-100">
+      <div class="col-lg-7">
+        <span class="eyebrow">NLP • MACHINE LEARNING • ANALYSIS</span>
+        <h1>Spot misleading news with <span>AI-assisted analysis.</span></h1>
+        <p class="lead">Paste a news article or analyse a public HTML article URL. Our TF-IDF and Logistic Regression pipeline provides a transparent confidence indicator.</p>
+        <div class="d-flex gap-3 flex-wrap">
+          <a class="btn btn-primary btn-lg" href="{{ url_for('detect') if user else url_for('register') }}">Start Detection</a>
+          <a class="btn btn-outline-light btn-lg" href="{{ url_for('about') }}">Learn How It Works</a>
+        </div>
+        <div class="trust-row"><span>TF-IDF NLP</span><span>Model confidence</span><span>Private history</span></div>
+      </div>
+      <div class="col-lg-5 d-none d-lg-block">
+        <div class="analysis-card">
+          <div class="analysis-header">Prediction preview</div>
+          <div class="analysis-result"><span class="status-dot"></span>REAL NEWS <strong>87%</strong></div>
+          <div class="progress"><div class="progress-bar" style="width:87%"></div></div>
+          <p>Example interface only — not a live prediction.</p>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+<section class="section container">
+  <div class="row g-4">
+    <div class="col-md-4 feature-card"><div class="feature-icon">01</div><h3>Submit</h3><p>Enter article text or a public HTML URL.</p></div>
+    <div class="col-md-4 feature-card"><div class="feature-icon">02</div><h3>Analyse</h3><p>Text is cleaned and converted to TF-IDF features.</p></div>
+    <div class="col-md-4 feature-card"><div class="feature-icon">03</div><h3>Review</h3><p>Review a result, confidence and verification guidance.</p></div>
+  </div>
+  <div class="disclaimer">AI predictions are probabilistic indicators, not guaranteed facts. Always verify important claims with reputable sources.</div>
+</section>
+{% endblock %}
+

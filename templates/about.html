@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}About — AI Fake News Detector{% endblock %}
+{% block content %}
+<section class="page-section container">
+  <div class="page-heading"><div><span class="eyebrow">ACADEMIC PROJECT</span><h1>About the System</h1></div></div>
+  <div class="panel"><h2>Objective</h2><p>AI Fake News Detector is an educational full-stack NLP application that predicts whether article text resembles examples labelled fake or real in a public training dataset.</p>
+  <h2 class="mt-4">Pipeline</h2><ol><li>Input validation and optional secure URL text extraction</li><li>HTML removal, lowercasing, URL removal and symbol cleaning</li><li>TF-IDF feature extraction with unigram and bigram features</li><li>Logistic Regression classification and model confidence</li><li>Uncertain label when confidence is below the configured threshold</li></ol>
+  <h2 class="mt-4">Limitations</h2><p>The model can inherit dataset bias, may fail on unseen topics, and cannot establish factual truth. URL extraction may miss JavaScript-rendered or protected content.</p></div>
+</section>
+{% endblock %}
+

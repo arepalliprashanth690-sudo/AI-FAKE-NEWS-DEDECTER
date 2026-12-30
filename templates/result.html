@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}Prediction Result — AI Fake News Detector{% endblock %}
+{% block content %}
+<section class="page-section container" id="report">
+  <div class="result-card {{ detection.prediction|lower }}">
+    <span class="eyebrow">PREDICTION RESULT</span>
+    <h1>{{ detection.prediction }}</h1>
+    <div class="confidence-ring" style="--confidence: {{ (detection.confidence*100)|round }}%">
+      <strong>{{ (detection.confidence*100)|round(1) }}%</strong><span>confidence</span>
+    </div>
+    <p>{{ detection.explanation }}</p>
+  </div>
+  <div class="panel mt-4">
+    <h2>Submitted text</h2><p class="submitted-text">{{ detection.news_text }}</p>
+    <div class="result-meta"><span>Detected: {{ detection.detected_at }}</span>{% if detection.source_url %}<span>Source: {{ detection.source_url }}</span>{% endif %}</div>
+  </div>
+  <div class="d-flex gap-3 mt-4 flex-wrap">
+    <button class="btn btn-primary" id="copyResult">Copy Result</button>
+    <button class="btn btn-outline-light" id="downloadReport">Download Report</button>
+    <a class="btn btn-outline-light" href="{{ url_for('detect') }}">Try Again</a>
+  </div>
+  <div class="disclaimer mt-4">This result is not guaranteed to be factual. Verify claims independently.</div>
+</section>
+{% endblock %}
+
